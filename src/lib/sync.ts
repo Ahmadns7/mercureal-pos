@@ -48,31 +48,37 @@ function applySnapshot(s: SyncSnapshot) {
   if (Array.isArray(s.expenses)) saveExpenses(s.expenses)
 }
 
-async function sb(path: string, init: RequestInit = {}) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
-    ...init,
+// Cloud sync goes through two database functions (pos_sync_push /
+// pos_sync_pull) that verify the shop PIN against a bcrypt hash inside
+// Postgres. The table itself is not accessible with the anon key, so the
+// PIN check cannot be bypassed from the client. See supabase-setup.sql.
+async function rpc(fn: string, args: Record<string, unknown>) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
     headers: {
       apikey: SUPABASE_ANON_KEY,
       Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
       'Content-Type': 'application/json',
-      Prefer: 'resolution=merge-duplicates,return=minimal',
-      ...(init.headers || {}),
     },
+    body: JSON.stringify(args),
   })
-  if (!res.ok) throw new Error(`supabase ${res.status}: ${await res.text()}`)
+  if (!res.ok) {
+    const detail = await res.text()
+    if (detail.includes('invalid shop id or pin')) {
+      throw new Error('no backup found for that shop id and pin')
+    }
+    throw new Error(`supabase ${res.status}: ${detail}`)
+  }
   const text = await res.text()
   return text ? JSON.parse(text) : null
 }
 
 export async function pushSnapshot(shopId: string, pin: string): Promise<void> {
-  await sb('pos_sync', {
-    method: 'POST',
-    body: JSON.stringify([{ shop_id: shopId, pin, data: localSnapshot(), saved_at: new Date().toISOString() }]),
-  })
+  await rpc('pos_sync_push', { p_shop_id: shopId, p_pin: pin, p_data: localSnapshot() })
 }
 
 export async function pullSnapshot(shopId: string, pin: string): Promise<SyncSnapshot> {
-  const rows = await sb(`pos_sync?shop_id=eq.${encodeURIComponent(shopId)}&pin=eq.${encodeURIComponent(pin)}&select=data,saved_at&limit=1`)
+  const rows = await rpc('pos_sync_pull', { p_shop_id: shopId, p_pin: pin })
   if (!rows || !rows[0]) throw new Error('no backup found for that shop id and pin')
   applySnapshot(rows[0].data)
   return rows[0].data

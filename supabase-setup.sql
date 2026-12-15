@@ -15,7 +15,7 @@
 -- plaintext `pin` column), this script migrates it: existing PINs are
 -- hashed, the plaintext column is dropped, and the open policies are removed.
 
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists pos_sync (
   shop_id text primary key,
@@ -56,7 +56,7 @@ create or replace function public.pos_sync_push(p_shop_id text, p_pin text, p_da
 returns void
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   existing_hash text;
@@ -88,7 +88,7 @@ create or replace function public.pos_sync_pull(p_shop_id text, p_pin text)
 returns table (data jsonb, saved_at timestamptz)
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 as $$
 declare
   existing_hash text;
